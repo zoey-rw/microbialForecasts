@@ -4,7 +4,8 @@
 #
 # Panel A: amplitude ~ mean_abun — are abundant taxa more seasonal?
 # Panel B: nRMSE ~ amplitude    — do more seasonal taxa have worse (or better) forecasts?
-# Panel C: nRMSE ~ mean_abun    — is forecast error simply driven by abundance?
+# (The former panel C, nRMSE ~ mean_abun, was promoted to main-text Fig 5B —
+#  see fig_patchiness_predictability.r — so this figure keeps two panels.)
 
 library(tidyverse)
 library(ggpubr)
@@ -49,6 +50,15 @@ to_plot <- cycl_vals_scores %>%
   left_join(mean_abun,    by = "model_id") %>%
   filter(!is.na(RMSE.norm), !is.na(mean_abun), !is.na(amplitude), amplitude > 0)
 
+# Rank-based statistics for the caption (no residual-normality assumption)
+for (kg in c("Bacteria", "Fungi")) {
+  d <- dplyr::filter(to_plot, pretty_group == kg)
+  a <- suppressWarnings(cor.test(d$mean_abun, d$amplitude, method = "spearman"))
+  b <- suppressWarnings(cor.test(d$amplitude, d$RMSE.norm, method = "spearman"))
+  cat(sprintf("SPEARMAN %s A(amp~abun): rho=%.2f p=%.2g | B(err~amp): rho=%.2f p=%.2g\n",
+              kg, a$estimate, a$p.value, b$estimate, b$p.value))
+}
+
 # ── Shared aesthetics ─────────────────────────────────────────────────────────
 # kingdom_colors comes from source.R
 
@@ -66,7 +76,8 @@ pA <- ggplot(to_plot,
               method.args = list(family = Gamma(link = "log")),
               se = FALSE, linewidth = 1.2) +
   # Data cloud is dense upper-left; place labels in the empty upper-right
-  stat_cor(aes(label = paste(after_stat(rr.label), after_stat(p.label), sep = "~")),
+  stat_cor(aes(label = paste(after_stat(r.label), after_stat(p.label), sep = "~")),
+           method = "spearman", cor.coef.name = "rho",
            label.x.npc = 0.45, label.y.npc = 0.97, size = 3.5) +
   scale_x_sqrt() +
   scale_color_manual(values = kingdom_colors, name = NULL) +
@@ -84,7 +95,8 @@ pB <- ggplot(to_plot,
               method.args = list(family = Gamma(link = "log")),
               se = FALSE, linewidth = 1.2) +
   # Bacteria (~0.8) and Fungi (~1.7) clusters leave a clear mid gap; place labels there
-  stat_cor(aes(label = paste(after_stat(rr.label), after_stat(p.label), sep = "~")),
+  stat_cor(aes(label = paste(after_stat(r.label), after_stat(p.label), sep = "~")),
+           method = "spearman", cor.coef.name = "rho",
            label.x.npc = 0.05, label.y.npc = 0.60, size = 3.5) +
   scale_x_sqrt() +
   scale_color_manual(values = kingdom_colors, name = NULL) +
@@ -94,28 +106,11 @@ pB <- ggplot(to_plot,
   ) +
   base_theme
 
-# ── Panel C: forecast error ~ mean abundance ──────────────────────────────────
-pC <- ggplot(to_plot,
-             aes(x = mean_abun, y = RMSE.norm, color = pretty_group)) +
-  geom_point(alpha = 0.35, size = 2) +
-  geom_smooth(method = "lm", formula = y ~ x,
-              se = FALSE, linewidth = 1.2) +
-  # Both clouds decline, opening a wide empty band through the center; place labels there
-  stat_cor(aes(label = paste(after_stat(rr.label), after_stat(p.label), sep = "~")),
-           label.x.npc = 0.38, label.y.npc = 0.60, size = 3.5) +
-  scale_x_sqrt() +
-  scale_color_manual(values = kingdom_colors, name = NULL) +
-  labs(
-    x = "Mean observed abundance (sqrt scale)",
-    y = "Relative forecast error (nRMSE)"
-  ) +
-  base_theme
-
 # ── Combine and save ──────────────────────────────────────────────────────────
 fig <- ggarrange(
-  pA, pB, pC,
-  ncol          = 3,
-  labels        = c("A", "B", "C"),
+  pA, pB,
+  ncol          = 2,
+  labels        = c("A", "B"),
   common.legend = TRUE,
   legend        = "bottom"
 )
@@ -125,5 +120,5 @@ print(fig)
 out_dir <- here("figures")
 if (!dir.exists(out_dir)) dir.create(out_dir, recursive = TRUE)
 
-ggsave(file.path(out_dir, "f_b_seasonality.png"), fig, width = 13, height = 5, dpi = 200)
+ggsave(file.path(out_dir, "f_b_seasonality.png"), fig, width = 9, height = 5, dpi = 200)
 cat("Saved: figures/f_b_seasonality.png\n")

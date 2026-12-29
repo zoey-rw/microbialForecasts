@@ -246,41 +246,105 @@ cat("Pooled n =", nobs(pooled_mod),
     " Pooled model R^2 =", round(summary(pooled_mod)$r.squared, 3), "\n")
 
 # =============================================================================
-# 8. Scatter panel for the four largest-effect predictors
+# 8. Panel B: forecast error vs. mean relative abundance, split by kingdom
+# Mean abundance is the strongest single correlate of forecast skill but is not
+# a term in the pooled model above, so it gets its own panel (moved here from
+# the supplementary abundance/amplitude figure; that figure keeps panels A-B).
 # =============================================================================
 
-top4 <- coef_df %>%
-  filter(term != kingdom_term) %>%   # Kingdom is a factor — not a scatter axis
-  group_by(term) %>%
-  summarise(mean_abs = mean(abs(estimate)), .groups = "drop") %>%
-  slice_max(mean_abs, n = 4) %>%
-  pull(term) %>% as.character()
+hindcast_data <- load_hindcasts()
+mean_abun <- hindcast_data %>%
+  filter(model_id %in% unique(df$model_id), !is.na(truth),
+         fcast_period != "hindcast") %>%
+  group_by(model_id) %>%
+  summarise(mean_abun = mean(truth, na.rm = TRUE), .groups = "drop")
 
-scatter_rows <- list()
-for (pred in top4) {
-  if (pred %in% colnames(df_scaled)) {
-    scatter_rows[[pred]] <- df_scaled %>%
-      ungroup() %>%
-      transmute(species, pretty_group, RSQ_scaled,
-                predictor = pred, value = .data[[pred]]) %>%
-      filter(!is.na(value), !is.na(RSQ_scaled))
-  }
+abun_df <- df %>%
+  ungroup() %>%
+  select(model_id, pretty_group, RMSE.norm) %>%
+  inner_join(mean_abun, by = "model_id") %>%
+  filter(!is.na(RMSE.norm), !is.na(mean_abun))
+
+cat("Panel B n =", nrow(abun_df), "\n")
+for (kg in c("Bacteria", "Fungi")) {
+  d <- dplyr::filter(abun_df, pretty_group == kg)
+  s <- suppressWarnings(cor.test(d$mean_abun, d$RMSE.norm, method = "spearman"))
+  cat(sprintf("SPEARMAN %s B(err~abun): rho=%.2f p=%.2g\n", kg, s$estimate, s$p.value))
 }
-scatter_df <- bind_rows(scatter_rows)
-scatter_df$predictor <- factor(scatter_df$predictor, levels = top4)
 
-p_scatter <- ggplot(scatter_df,
-                    aes(x = value, y = RSQ_scaled)) +
-  geom_point(alpha = 0.4, size = 1, color = point_color) +
-  geom_smooth(method = "lm", se = TRUE, linewidth = 0.8,
-              color = point_color, fill = "grey60") +
-  facet_wrap(~ predictor, scales = "free_x", nrow = 1) +
-  labs(x = "Scaled predictor value",
-       y = expression("Scaled forecast R"^2)) +
+# Does the abundance-error relationship also hold within bacterial ranks?
+rank_of_model <- readRDS(here("data/summary/rho_core_sd_effects.rds")) %>%
+  filter(rowname == "rho") %>%
+  transmute(model_id = gsub("_(combined|beta_regression)$", "", model_id),
+            model_name, pretty_group, rho = Mean,
+            rank = as.character(only_rank)) %>%
+  filter(model_id %in% converged)
+stopifnot(!anyDuplicated(rank_of_model$model_id))
+
+for (rk in c("genus", "family", "order", "class", "phylum", "functional")) {
+  d <- abun_df %>%
+    inner_join(select(rank_of_model, model_id, rank), by = "model_id") %>%
+    filter(pretty_group == "Bacteria", rank == rk)
+  s <- suppressWarnings(cor.test(d$mean_abun, d$RMSE.norm, method = "spearman"))
+  cat(sprintf("SPEARMAN Bacteria %s (err~abun): rho=%.2f p=%.2g n=%d\n",
+              rk, s$estimate, s$p.value, nrow(d)))
+}
+
+# Fitted temporal memory (rho) vs. forecast R2, with and without environmental
+# predictors in the model
+memory_df <- scores_list$scoring_metrics %>%
+  filter(site_prediction == "New time (observed site)",
+         model_name %in% c("cycl_only", "env_cycl")) %>%
+  select(model_id, RSQ) %>%
+  inner_join(rank_of_model, by = "model_id")
+for (mn in c("cycl_only", "env_cycl")) for (kg in c("Bacteria", "Fungi")) {
+  d <- filter(memory_df, model_name == mn, pretty_group == kg)
+  s <- suppressWarnings(cor.test(d$rho, d$RSQ, method = "spearman"))
+  cat(sprintf("MEMORY %s %s: median rho=%.3f | rho vs R2: %.2f p=%.2g n=%d\n",
+              mn, kg, median(d$rho), s$estimate, s$p.value, nrow(d)))
+}
+
+# Month-to-month correlation in the observed abundances: residuals after site
+# and date effects, paired between consecutive months within a plot
+month_to_month <- function(d) {
+  d$t <- as.integer(substr(d$dateID, 1, 4)) * 12L + as.integer(substr(d$dateID, 5, 6))
+  y <- log(-log(1 - pmin(pmax(d$truth, 1e-5), 1 - 1e-5)))
+  r <- resid(lm(y ~ siteID + factor(t), data = d))
+  prev <- match(paste(d$plotID, d$t - 1L), paste(d$plotID, d$t))
+  cor(r, r[prev], use = "complete.obs")
+}
+observed_memory <- hindcast_data %>%
+  filter(model_id %in% memory_df$model_id[memory_df$model_name == "cycl_only"],
+         !is.na(truth), fcast_period != "hindcast") %>%
+  group_by(model_id, pretty_group, siteID, plotID, dateID) %>%
+  summarise(truth = mean(truth), .groups = "drop") %>%
+  group_by(model_id, pretty_group) %>%
+  group_modify(~ data.frame(r = month_to_month(.x))) %>%
+  ungroup() %>%
+  summarise(median_r = median(r), n = n())
+cat("Observed month-to-month correlation (site and date removed):\n")
+print(as.data.frame(observed_memory))
+
+p_scatter <- ggplot(abun_df,
+                    aes(x = mean_abun, y = RMSE.norm, color = pretty_group)) +
+  geom_point(alpha = 0.4, size = 2) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, linewidth = 1.1) +
+  ggpubr::stat_cor(aes(label = paste(after_stat(r.label), after_stat(p.label),
+                                     sep = "~")),
+                   method = "spearman", cor.coef.name = "rho",
+                   label.x.npc = 0.38, label.y.npc = 0.70, size = 3.5,
+                   show.legend = FALSE) +
+  scale_x_sqrt() +
+  scale_color_manual(values = kingdom_colors, name = NULL) +
+  labs(x = "Mean observed relative abundance (sqrt scale)",
+       y = "Relative forecast error (nRMSE)") +
+  # Tag via ggplot's own plot.tag (own layout cell) -- a plot_grid overlay
+  # label at x=0 collides with the rotated y-axis title.
+  labs(tag = "B") +
   theme_bw(base_size = 12) +
-  theme(legend.position    = "none",
-        strip.background   = element_rect(fill = "grey92", color = NA),
-        panel.grid.minor   = element_blank())
+  theme(legend.position  = "bottom",
+        panel.grid.minor = element_blank(),
+        plot.tag         = element_text(face = "bold", size = 16))
 
 # =============================================================================
 # 9. Combine and save
@@ -289,7 +353,7 @@ p_scatter <- ggplot(scatter_df,
 combined <- plot_grid(
   p_forest, p_scatter,
   ncol = 1, rel_heights = c(3, 1.2),
-  labels = c("A", "B"), label_size = 16
+  labels = c("A", ""), label_size = 16
 )
 
 out_dir <- here("figures")

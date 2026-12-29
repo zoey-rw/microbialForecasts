@@ -14,7 +14,10 @@ sum.all     <- readRDS(here("data", "summary/predictor_effects.rds"))
 # Hindcasts via the package loader (reads + unions the per-model parquet files)
 hindcast_in <- load_hindcasts()
 
-converged      <- scores_list$converged_strict_list
+# converged_list (Rhat < 1.2): the 417-model set the manuscript caption and
+# Results quote; converged_strict_list (Rhat < 1.05, 382 models) understates the
+# displayed n.
+converged      <- scores_list$converged_list
 converged_base <- gsub("_beta_regression$", "", converged)
 
 # ── Taxonomy helpers ───────────────────────────────────────────────────────────
@@ -57,22 +60,33 @@ rmse_values <- hindcast_filter %>% filter(metric == "RMSE.norm")
 crps_values <- hindcast_filter %>% filter(metric == "CRPS_truncated")
 rsq_values  <- hindcast_filter %>% filter(metric == "RSQ")
 
-# Tukey compact-letter displays — each computed once
-tukey_rsq_rank <- rsq_values %>%
+# ── One value per taxon for all inference ─────────────────────────────────────
+# Each taxon contributes up to three converged models (one per predictor set).
+# Running the ANOVA/Tukey on every model counts the same taxon up to three
+# times, so outcomes must be deduplicated to one value per taxon before any
+# test is fit. Letters and the printed statistics are therefore computed on the
+# per-taxon mean score; the violins and points still display every converged
+# model.
+per_taxon_mean <- function(df) df %>%
+  group_by(pretty_group, pretty_name, species) %>%
+  summarise(score = mean(score, na.rm = TRUE), .groups = "drop")
+
+# Tukey compact-letter displays — each computed once, on per-taxon means
+tukey_rsq_rank <- per_taxon_mean(rsq_values) %>%
   group_by(pretty_group) %>%
   filter(n() >= 2) %>%
   reframe(tukey(x = pretty_name, y = score)) %>%
   rename(pretty_name = x) %>%
   mutate(metric = "RSQ")
 
-tukey_rmse_rank <- rmse_values %>%
+tukey_rmse_rank <- per_taxon_mean(rmse_values) %>%
   group_by(pretty_group) %>%
   filter(n() >= 2) %>%
   reframe(tukey(x = pretty_name, y = score)) %>%
   rename(pretty_name = x) %>%
   mutate(metric = "RMSE.norm")
 
-tukey_crps_rank <- crps_values %>%
+tukey_crps_rank <- per_taxon_mean(crps_values) %>%
   group_by(pretty_group) %>%
   filter(n() >= 2) %>%
   reframe(tukey(x = pretty_name, y = score)) %>%
@@ -84,6 +98,24 @@ rmse_values$metric <- "RMSE.norm"
 crps_values$metric <- "mean_crps"
 plotting_df_rank_scores <- bind_rows(rmse_values, crps_values)
 plotting_tukey          <- bind_rows(tukey_crps_rank, tukey_rmse_rank)
+
+# ── Manuscript statistics (regenerated with the figure) ───────────────────────
+rank_order <- c("Genus", "Family", "Order", "Class", "Phylum")
+pt_rmse <- per_taxon_mean(rmse_values)
+cat("\n=== MANUSCRIPT STATS (per-taxon means, nRMSE, Rhat<1.2 converged set) ===\n")
+for (kg in c("Bacteria", "Fungi")) {
+  d   <- filter(pt_rmse, pretty_group == kg)
+  tax <- d %>% filter(as.character(pretty_name) %in% rank_order) %>%
+    mutate(rank_num = match(as.character(pretty_name), rank_order))
+  fg  <- d %>% filter(!as.character(pretty_name) %in% rank_order)
+  s <- suppressWarnings(cor.test(tax$rank_num, tax$score, method = "spearman"))
+  w <- wilcox.test(fg$score, tax$score)
+  cat(sprintf(
+    "%s: rank trend rho=%+.2f p=%.3g (n=%d taxa) | functional median nRMSE=%.2f (n=%d) vs taxonomic %.2f (n=%d), Wilcoxon p=%.2g\n",
+    kg, s$estimate, s$p.value, nrow(tax),
+    median(fg$score), nrow(fg), median(tax$score), nrow(tax), w$p.value))
+}
+cat("Tukey letters (per-taxon means):\n"); print(as.data.frame(plotting_tukey))
 
 # ── Shared aesthetics ────────────────────────────────────────────────────────
 # kingdom_colors and model_colors come from source.R (single source of truth).
@@ -316,16 +348,13 @@ tag_theme <- theme(plot.tag = element_text(size = 14, face = "bold"))
 #   within the data, eliminating the need for a separate summary column.
 # Row 2: kingdom-level outcome summaries — forecast horizon (C) and
 #   new-site transferability (D) — same x-axis orientation as Row 1 facets.
-fig_main <- ggarrange2(
-  ggarrange2(
-    rmse_rank_plot + labs(tag = "A") + tag_theme,
-    crps_rank_plot + labs(tag = "B") + tag_theme,
-    nrow = 1),
-  ggarrange2(
-    horizon_plot_f  + labs(tag = "C") + tag_theme,
-    newsite_fb_plot + labs(tag = "D") + tag_theme,
-    nrow = 1),
-  nrow = 2, heights = c(1.3, 1))
+# egg::ggarrange2 drops the plot.tag cell when recomposing gtables, so the
+# panel letters must come from plot_grid's labels argument instead.
+fig_main <- cowplot::plot_grid(
+  rmse_rank_plot, crps_rank_plot,
+  horizon_plot_f, newsite_fb_plot,
+  nrow = 2, labels = c("A", "B", "C", "D"),
+  label_size = 20, rel_heights = c(1.3, 1))
 
 fig_main
 ggsave(file.path(out_dir, "forecast_error_metrics.png"), fig_main,
