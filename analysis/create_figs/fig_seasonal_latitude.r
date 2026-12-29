@@ -115,7 +115,8 @@ panel_a <- ggplot(rep_site_data, aes(x = latitude, y = score)) +
   geom_point(aes(color = pretty_group), alpha = 0.5, size = 2.5,
              position = position_jitter(height = 0, width = 0.3)) +
   geom_smooth(method = "lm", color = "black", linewidth = 0.8, se = TRUE) +
-  stat_cor(aes(label = paste(after_stat(rr.label), after_stat(p.label), sep = "~")),
+  stat_cor(aes(label = paste(after_stat(r.label), after_stat(p.label), sep = "~")),
+           method = "spearman", cor.coef.name = "rho",
            size = 3.2, label.x.npc = 0.02, label.y.npc = 0.95, color = "black") +
   facet_wrap(~facet_label, scales = "free_y", nrow = 1) +
   scale_x_continuous(breaks = seq(30, 70, by = 10)) +

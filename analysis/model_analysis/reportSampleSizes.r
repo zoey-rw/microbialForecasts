@@ -112,6 +112,70 @@ if (requireNamespace("phyloseq", quietly = TRUE)) {
 			phyloseq::nsamples(ps_16s), "samples\n")
 	cat("  Fungal:   ", phyloseq::ntaxa(ps_its), "ESVs across",
 			phyloseq::nsamples(ps_its), "samples\n")
+
+	# --- Taxonomic assignment rates per rank, per kingdom ---------------------
+	# Reviewer 1 asked what fraction of reads is actually assigned to a taxon
+	# (vs. the proportion being a "flimsy" measure). This reports, for each rank,
+	# the share of ESVs and the read-weighted share that received a genuine
+	# assignment at that rank.
+	#
+	# An ESV counts as UNASSIGNED at a rank when its value is NA/blank, a literal
+	# "unassigned"/"uncultured"/"unknown"/"unidentified"/etc. tag, OR a back-fill
+	# placeholder of the form "<parent>_<rank>" (e.g. "bacteria_phylum",
+	# "tremellomycetes_genus") that the upstream pipeline inserts when a deeper
+	# rank could not be resolved. Both kinds must be excluded or the rates are
+	# overstated.
+	#
+	# Reported per amplicon dataset (16S, ITS), not per kingdom: the 16S object
+	# includes archaeal ESVs, which are filtered out before bacterial taxa are
+	# modeled, so these rates describe the raw datasets rather than the modeled
+	# bacterial/fungal subsets.
+	#
+	# Caveat on the denominator: these phyloseq objects RETAIN an explicit
+	# "unassigned" phylum bin (12.9% of 16S and 51.4% of ITS ESVs), so unassigned
+	# ESVs are NOT silently dropped and the rates are not artificially inflated
+	# toward 100%. They are, however, computed over QC-passed, singleton-removed
+	# ESVs only: reads discarded upstream (failed quality filtering, chimeras,
+	# off-target) are not represented here, so these are assignment rates within
+	# the retained ESV table, not over all raw reads.
+	is_unassigned <- function(v, rank) {
+		v <- as.character(v)
+		is.na(v) | v == "" |
+			grepl(paste0("_", rank, "$"), v) |
+			grepl("unassigned|uncultured|unknown|unidentified|unclassified|incertae",
+						v, ignore.case = TRUE)
+	}
+
+	assignment_rates <- function(ps, ranks, dataset_label) {
+		tax <- as.data.frame(as.matrix(phyloseq::tax_table(ps)),
+												 stringsAsFactors = FALSE)
+		colnames(tax) <- tolower(colnames(tax))
+		read_frac <- phyloseq::taxa_sums(ps)
+		read_frac <- read_frac / sum(read_frac)   # per-ESV share of total reads
+		do.call(rbind, lapply(ranks, function(r) {
+			a <- !is_unassigned(tax[[r]], r)
+			data.frame(dataset = dataset_label, rank = r,
+								 n_esv_total = nrow(tax),
+								 n_esv_assigned = sum(a),
+								 pct_esv_assigned = round(100 * mean(a), 1),
+								 pct_reads_assigned = round(100 * sum(read_frac[a]), 1),
+								 row.names = NULL)
+		}))
+	}
+
+	tax_assign <- rbind(
+		assignment_rates(ps_16s,
+										 c("phylum","class","order","family","genus","species"),
+										 "16S"),
+		assignment_rates(ps_its,
+										 c("phylum","class","order","family","genus"),
+										 "ITS"))
+
+	write.csv(tax_assign, here("figures", "taxonomic_assignment_rates.csv"),
+						row.names = FALSE)
+	cat("\nTaxonomic assignment rates (within retained ESV table):\n")
+	print(tax_assign, row.names = FALSE)
+	cat("Wrote figures/taxonomic_assignment_rates.csv\n")
 } else {
 	cat("phyloseq not installed; skipping raw ESV table size report\n")
 }

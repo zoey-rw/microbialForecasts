@@ -176,19 +176,29 @@ cat("Saved: figures/phylo_ci_ses.png\n")
 # Tree visualization using the phylo tree object with trait annotations
 library(ape)
 
-# Unnest list-cols in trait_data for tips with effect sizes
+# Per-tip effect sizes (unnest list-cols), keeping taxon + rank for collapsing
 tip_traits <- trait_data %>% filter(isTip) %>%
 	unnest(cols = c(Temperature, Moisture, pH, pC, `Ectomycorrhizal\ntrees`, LAI, sin, cos)) %>%
 	distinct(label, .keep_all = TRUE) %>%
-	select(label, Temperature, pH, Ecto = `Ectomycorrhizal\ntrees`)
+	select(label, taxon, rank_only, Temperature, pH, Ecto = `Ectomycorrhizal\ntrees`)
 
 # Map tip labels to phylum using the workspace tax table
 tax$label_clean <- janitor::make_clean_names(tax$label)
 tip_traits$phylum <- tax$phylum[match(tip_traits$label, tax$label_clean)]
 tip_traits$phylum <- tools::toTitleCase(as.character(tip_traits$phylum))
 
-# Use tree_for_k (ultrametric, pruned to tips with traits)
-tree_viz <- tree_for_k
+# Collapse to one representative tip per taxon (deterministic) — the same
+# de-broadcast set used for the taxon-level Blomberg's K. Effect sizes are
+# identical across a taxon's representative ASVs, so this loses no trait
+# information and makes the ring legible (~92 tips instead of ~454).
+tip_traits <- tip_traits %>%
+	filter(!is.na(taxon)) %>%
+	arrange(taxon, label) %>%
+	group_by(taxon) %>% slice_head(n = 1) %>% ungroup()
+tree_viz <- drop.tip(tree_for_k,
+										 setdiff(tree_for_k$tip.label, tip_traits$label))
+cat("Fan trees:", length(tree_viz$tip.label), "taxon-level tips (from",
+		length(tree_for_k$tip.label), "ASV tips)\n")
 
 # Phylum highlight colors — colorblind-friendly Wong palette
 major_phyla <- c("Proteobacteria", "Actinobacteriota", "Acidobacteriota",
@@ -199,88 +209,77 @@ phylum_colors <- c(Proteobacteria = "#E69F00", Actinobacteriota = "#56B4E9",
 									 Firmicutes = "#CC79A7", Bacteroidota = "#0072B2",
 									 Gemmatimonadota = "#F0E442")
 
-# Helper function to create a fan phylogeny plot with highlighted phylum clades
-make_phylo_fan <- function(tree_obj, tip_df, trait_col, trait_label,
-													 low_col = "#7b3294", high_col = "#d55e00") {
-	# Prune to tips with this trait
+# Fan phylogeny with a per-tip phylum ring. The sampled GTR tree does NOT recover
+# monophyletic phyla (a phylum's representatives are scattered across the tree),
+# so phylum is shown per tip (an outer color ring) rather than as shaded clades,
+# which would be incorrect. Inner tip dots = effect size; outer ring = phylum.
+make_phylo_fan <- function(tree_obj, tip_df, trait_col, trait_label, subtitle,
+										 low_col = "#762A83", high_col = "#B35806") {
 	has_trait <- tip_df %>% filter(!is.na(.data[[trait_col]])) %>% pull(label)
 	tree_pruned <- drop.tip(tree_obj, setdiff(tree_obj$tip.label, has_trait))
 	plot_data <- tip_df %>% filter(label %in% tree_pruned$tip.label)
 
-	# Identify MRCA nodes for major phyla
-	phylum_counts <- plot_data %>% count(phylum_group = ifelse(phylum %in% major_phyla, phylum, NA)) %>%
-		filter(!is.na(phylum_group) & n >= 5)
-	clade_nodes <- list()
-	for (i in seq_len(nrow(phylum_counts))) {
-		phy <- phylum_counts$phylum_group[i]
-		phy_tips <- plot_data %>% filter(phylum == phy) %>% pull(label)
-		if (length(phy_tips) >= 2) {
-			mrca_node <- getMRCA(tree_pruned, phy_tips)
-			if (!is.null(mrca_node)) clade_nodes[[phy]] <- mrca_node
-		}
-	}
+	# Base fan tree, with a small opening so single-tip spokes don't crowd
+	p <- ggtree(tree_pruned, layout = "fan", open.angle = 8,
+							size = 0.3, color = "grey50")
 
-	# Build highlight data for geom_hilight
-	highlight_df <- data.frame(
-		node = unlist(clade_nodes),
-		phylum = names(clade_nodes),
-		stringsAsFactors = FALSE
-	)
-
-	# Base tree
-	p <- ggtree(tree_pruned, layout = "fan", size = 0.3, color = "grey30")
-
-	# Add phylum highlights as subtle background shading
-	for (i in seq_len(nrow(highlight_df))) {
-		p <- p + geom_hilight(node = highlight_df$node[i],
-													fill = phylum_colors[highlight_df$phylum[i]],
-													alpha = 0.15, extend = 0.03)
-	}
-
-	# Add tip points colored by effect size
+	# Inner ring: tip points colored by effect size (diverging, high-contrast)
 	p <- p %<+% plot_data +
-		geom_tippoint(aes(color = .data[[trait_col]]), size = 2) +
-		scale_color_gradient2(low = muted(low_col), mid = "grey85", high = muted(high_col),
-													midpoint = 0, na.value = "grey80",
-													name = trait_label)
+		geom_tippoint(aes(color = .data[[trait_col]]), size = 2.8, alpha = 0.95) +
+		scale_color_gradient2(low = low_col, mid = "grey92", high = high_col,
+											midpoint = 0, na.value = "grey85", name = trait_label)
 
-	# Add phylum legend via annotate trick — invisible points off-canvas
-	legend_df <- data.frame(
-		phylum = factor(names(clade_nodes), levels = major_phyla)
-	)
+	# Outer ring: phylum per tip (correct regardless of monophyly). Major phyla
+	# colored; rarer phyla lumped as "Other" so the key stays readable.
+	ph_levels <- c(major_phyla, "Other")
+	ph_vec <- ifelse(plot_data$phylum %in% major_phyla, plot_data$phylum, "Other")
+	# Drawn as tiles rather than ggtree::gheatmap(), which fails with ggplot2 4.x
+	tips <- p$data[p$data$isTip %in% TRUE, ]
+	x_max <- max(p$data$x, na.rm = TRUE)
+	ring <- data.frame(x = x_max * 1.06, y = tips$y,
+										 Phylum = factor(ph_vec[match(tips$label, plot_data$label)],
+																		 levels = ph_levels))
+	ph_pal <- c(phylum_colors, Other = "grey80")
+
 	p <- p +
-		geom_rect(data = legend_df,
-							aes(xmin = -Inf, xmax = -Inf, ymin = -Inf, ymax = -Inf, fill = phylum),
-							inherit.aes = FALSE, show.legend = TRUE) +
-		scale_fill_manual(name = "Phylum", values = phylum_colors,
-											guide = guide_legend(order = 2,
-																					 override.aes = list(alpha = 0.4))) +
+		geom_tile(data = ring, aes(x = x, y = y, fill = Phylum),
+							width = x_max * 0.06, height = 1, inherit.aes = FALSE) +
+		scale_fill_manual(values = ph_pal, name = "Phylum", na.value = "grey90",
+										guide = guide_legend(order = 2)) +
+		ggtitle(NULL, subtitle = subtitle) +
 		theme(legend.position = "right",
 					legend.title = element_text(size = 11, face = "bold"),
-					legend.text = element_text(size = 9),
-					legend.box = "vertical",
-					legend.key.size = unit(12, "pt"),
-					plot.margin = margin(10, 10, 10, 10))
-
+					legend.text = element_text(size = 10),
+					legend.key.height = unit(16, "pt"),
+					plot.subtitle = element_text(size = 11, color = "grey25", hjust = 0.5),
+					plot.margin = margin(6, 12, 6, 12))
 	p
 }
 
+# Direction note shared across the three fans
+dir_note <- function(driver) paste0(
+	"One tip per taxon. Color = modeled relative-abundance response to ", driver,
+	"\n(brown = more abundant, purple = less abundant)")
+
 # Temperature phylogeny fan plot
 tree_temperature <- make_phylo_fan(tree_viz, tip_traits, "Temperature",
-																	 "Temperature\neffect size")
+																	 "Temperature\neffect size",
+																	 dir_note("higher temperature"))
 ggsave(here("figures","phylogeny_temperature.png"), tree_temperature,
 			 width = 12, height = 12, dpi = 300, bg = "white")
 cat("Saved: figures/phylogeny_temperature.png\n")
 
 # pH phylogeny fan plot
-tree_pH <- make_phylo_fan(tree_viz, tip_traits, "pH", "pH\neffect size")
+tree_pH <- make_phylo_fan(tree_viz, tip_traits, "pH", "pH\neffect size",
+													dir_note("higher soil pH"))
 ggsave(here("figures","phylogeny_pH.png"), tree_pH,
 			 width = 12, height = 12, dpi = 300, bg = "white")
 cat("Saved: figures/phylogeny_pH.png\n")
 
 # Ectomycorrhizal trees phylogeny fan plot
 tree_ecto <- make_phylo_fan(tree_viz, tip_traits, "Ecto",
-														"EM tree effect size")
+														"EM-tree\neffect size",
+														dir_note("ectomycorrhizal-tree dominance"))
 ggsave(here("figures","phylogeny_ecto.png"), tree_ecto,
 			 width = 12, height = 12, dpi = 300, bg = "white")
 cat("Saved: figures/phylogeny_ecto.png\n")
