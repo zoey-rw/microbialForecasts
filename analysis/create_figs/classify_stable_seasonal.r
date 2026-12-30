@@ -4,6 +4,7 @@
 # We classify groups as high vs. low persistence instead of stable vs. chaotic.
 
 source("source.R")
+set.seed(1)  # fixes point jitter and label placement between runs
 library(dplyr)
 library(here)
 
@@ -469,29 +470,21 @@ print(exemplars %>% select(classification, species, pretty_group,
 
 # For each exemplar, find an observed-site plot with the most truth values
 # (better visualization than picking an arbitrary plot).
-cat("Loading hindcast data from per-site files...\n")
-hindcast_dir <- here("data/hindcasts/driver_uncertainty")
+exemplar_hindcasts <- load_hindcasts(
+  observed_only = TRUE, model_names = "env_cycl",
+  columns = c("species", "rank_name", "pretty_group", "plotID", "dates",
+              "fcast_period", "truth", "lo", "lo_25", "med", "hi_75", "hi")
+) %>%
+  filter(species %in% exemplars$species) %>%
+  as.data.frame()
 
-pick_best_plot <- function(species) {
-  pat <- paste0("^hindcasts_env_cycl_", species,
-                "_20130601_20180101_with_legacy_covariate_.*_observed\\.rds$")
-  files <- list.files(hindcast_dir, pattern = pat, full.names = TRUE)
-  if (length(files) == 0) return(NULL)
-  best_df <- NULL; best_plot <- NA_character_; best_n <- 0L
-  for (f in files) {
-    df <- tryCatch(readRDS(f), error = function(e) NULL)
-    if (is.null(df) || !"truth" %in% names(df)) next
-    counts <- df %>% filter(!is.na(truth)) %>% count(plotID)
-    if (nrow(counts) == 0) next
-    top <- counts %>% slice_max(n, n = 1, with_ties = FALSE)
-    if (top$n > best_n) {
-      best_n   <- top$n
-      best_plot <- top$plotID
-      best_df  <- df %>% filter(plotID == top$plotID)
-    }
-  }
-  if (is.null(best_df)) return(NULL)
-  list(plotID = best_plot, hindcast = best_df, n_obs = best_n)
+pick_best_plot <- function(sp) {
+  df <- filter(exemplar_hindcasts, species == sp)
+  counts <- df %>% filter(!is.na(truth)) %>% count(plotID)
+  if (nrow(counts) == 0) return(NULL)
+  top <- counts %>% slice_max(n, n = 1, with_ties = FALSE)
+  list(plotID = top$plotID, n_obs = top$n,
+       hindcast = filter(df, plotID == top$plotID))
 }
 
 hind_list <- list()

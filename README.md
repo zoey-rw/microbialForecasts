@@ -42,6 +42,24 @@ the numbered pipeline in `analysis/model_analysis/` and the figure scripts in
 `analysis/create_figs/`. The full MCMC fits (step 01, ~100k iterations) require
 an HPC cluster; the downstream steps and figures run on a workstation.
 
+### Figures and downstream analyses only
+
+No model fitting is needed. After `download_data.R` has run, from the repo root:
+
+```bash
+bash scripts/run_all_figures.sh                          # all figures and tables
+cd analysis/model_analysis
+Rscript reportSampleSizes.r                              # sample counts
+Rscript phylogeny/phylo_contribution.r                   # phylogenetic signal
+Rscript phylogeny/phylo_contribution_scores.r
+Rscript diagnostics/taxonomic_scaling_robustness.R       # rank-comparison checks
+Rscript diagnostics/clr_vs_beta_sign.R                   # Appendix S3 example
+```
+
+Allow about 16 GB of memory. One figure, the observation-model comparison in
+Appendix S3 (`fig_compare_CLR_betareg.r`), needs the MCMC chains, which are too
+large to distribute; `run_all_figures.sh` skips it.
+
 ## Analysis pipeline (run order)
 
 Input construction (`data_construction/`) builds the cleaned model inputs in

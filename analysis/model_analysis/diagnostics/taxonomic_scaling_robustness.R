@@ -4,7 +4,7 @@
 suppressPackageStartupMessages(library(dplyr))
 has_jt <- requireNamespace("clinfun", quietly = TRUE)
 
-sc <- readRDS("data/summary/scoring_metrics_plsr2.rds")
+sc <- readRDS(here::here("data/summary/scoring_metrics_plsr2.rds"))
 S  <- as.data.frame(sc$scoring_metrics)
 S[] <- lapply(S, function(x) if (is.factor(x)) as.character(x) else x)
 strip <- function(x) sub("_beta_regression$", "", x)
@@ -147,7 +147,7 @@ for (k in c("Bacteria", "Fungi")) {
 
 out <- bind_rows(res)
 dir.create("figures", showWarnings = FALSE)
-write.csv(out, "figures/taxonomic_scaling_robustness.csv", row.names = FALSE)
+write.csv(out, here::here("figures/taxonomic_scaling_robustness.csv"), row.names = FALSE)
 
 # effect-size table: median / n by rank for each kingdom x metric x model x converged set
 rows <- list()
@@ -160,5 +160,5 @@ for (k in c("Bacteria", "Fungi")) for (m in names(metrics)) for (mod in c("env_c
     rows[[length(rows)+1]] <- cbind(kingdom = k, metric = lab[[m]], model = mod, converged = cs, g)
   }
 med <- bind_rows(rows)
-write.csv(med, "figures/taxonomic_scaling_robustness_medians.csv", row.names = FALSE)
+write.csv(med, here::here("figures/taxonomic_scaling_robustness_medians.csv"), row.names = FALSE)
 cat("JT available:", has_jt, "\nSaved: figures/taxonomic_scaling_robustness.csv\n")
