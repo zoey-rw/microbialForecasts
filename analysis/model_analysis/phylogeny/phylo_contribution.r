@@ -153,6 +153,7 @@ identical(traits_reordered$name, tree_for_k$tip.label)
 
 library(phytools)
 phylo_sig_results <- list()
+set.seed(1)  # reproducible randomization p-values
 for (beta in c(#"sin","cos",
 	#"Ectomycorrhizal\ntrees",
 	"Ecto",

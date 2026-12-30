@@ -1,4 +1,5 @@
 source("source.R")
+set.seed(1)  # fixes point jitter and label placement between runs
 
 library(ggallin)
 library(deeptime)  # devtools::install_github("willgearty/deeptime")
