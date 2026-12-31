@@ -4,6 +4,7 @@
 # Uses Tukey HSD to annotate significant rank differences.
 
 source("source.R")
+set.seed(1)  # fixes point jitter and label placement between runs
 pacman::p_load(ggplot2, dplyr, tidyr, ggpubr, rstatix, agricolae)
 
 # ── Data loading ─────────────────────────────────────────────────────────────

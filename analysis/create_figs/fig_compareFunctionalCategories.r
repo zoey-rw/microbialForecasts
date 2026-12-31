@@ -418,62 +418,6 @@ if (nrow(scored_hindcasts_obs) > 0 && "model_name" %in% names(scored_hindcasts_o
 }
 
 
-# Skip this plot if category column doesn't exist
-scored_filtered <- scored_hindcasts_mean %>% filter(model_name=="all_covariates" &
-																						time_period == "2015-11_2018-01" &
-																						newsite=="Observed site")
-if (nrow(scored_filtered) > 0 && "category" %in% names(scored_filtered)) {
-  p_cat <- ggplot(scored_filtered) +
-  	geom_violin(aes(x = category, y = crps_mean), draw_quantiles = c(.5)) +
-  	geom_jitter(aes(x = category, y = crps_mean, color = category))
-  ggsave(here("figures", "scored_by_category.png"), p_cat, width = 8, height = 5, dpi = 200)
-} else {
-  cat("Skipping category plot - category column not available\n")
-}
-
-# Only 16S groups since ITS is own category
-scored_16s <- scored_hindcasts_mean  %>%  filter(model_name=="all_covariates" &
-                                            time_period == "2015-11_2018-01" &
-                                            newsite=="Observed site" &
-                                            group == "16S")
-if (nrow(scored_16s) > 0 && "category" %in% names(scored_16s)) {
-  p_16s <- ggplot(scored_16s) +
-    geom_violin(aes(x = reorder(category, crps_mean), y = crps_mean), draw_quantiles = c(.5)) +
-    geom_jitter(aes(x = reorder(category, crps_mean), y = crps_mean, color = category), size=3, alpha = .8, show.legend = F) +
-    theme_bw(base_size = 18) +xlab("Functional category") +ylab("CRPS score") +
-    ggtitle("Predictability of bacterial functional categories")
-  ggsave(here("figures", "scored_16s_category.png"), p_16s, width = 10, height = 6, dpi = 200)
-} else {
-  cat("Skipping 16S category plot - category column not available\n")
-}
-
-
-# Skill score from Scavia 2021
-# Only calculate if category column exists
-if ("category" %in% names(scored_hindcasts_mean)) {
-  id_cols <- c("fcast_type","category","group","model_name","time_period","taxon")
-  id_cols <- id_cols[id_cols %in% names(scored_hindcasts_mean)]
-  
-  skill_score <- scored_hindcasts_mean %>%
-  	pivot_wider(id_cols = all_of(id_cols), values_from = "crps_mean", names_from = "newsite") %>%
-  	mutate(skill_score = (1 - (`New site`/`Observed site`)))
-
-  skill_score_filtered <- skill_score %>% filter(model_name=="all_covariates" & time_period == "2015-11_2018-01")
-  if (nrow(skill_score_filtered) > 0) {
-    p_skill <- ggplot(skill_score_filtered) +
-    	geom_violin(aes(x = category, y = skill_score), draw_quantiles = c(.5)) +
-    	geom_jitter(aes(x = category, y = skill_score, color = category))
-    ggsave(here("figures", "skill_score_by_category.png"), p_skill, width = 8, height = 5, dpi = 200)
-  }
-} else {
-  cat("Skipping skill score calculation - category column not available\n")
-}
-
-
-
-
-
-
 # Check if data exists and model_name has values before faceting
 hindcast_oligo <- hindcast_data %>% filter(plotID=="BART_002" & taxon == "oligotroph")
 if (nrow(hindcast_oligo) > 0) {

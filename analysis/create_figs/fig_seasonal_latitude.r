@@ -12,6 +12,7 @@ library(patchwork)
 library(broom)
 
 source("source.R")
+set.seed(1)  # fixes point jitter and label placement between runs
 
 # ── Data loading ──────────────────────────────────────────────────────────────
 scores_list    <- readRDS(here("data", "summary/scoring_metrics_plsr2.rds"))

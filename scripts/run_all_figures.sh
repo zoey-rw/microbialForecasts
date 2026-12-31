@@ -20,6 +20,10 @@ success_count=0
 failed_count=0
 skipped_count=0
 
+# Use timeout where available (it is not installed by default on macOS)
+limit=()
+if command -v timeout >/dev/null 2>&1; then limit=(timeout 600); fi
+
 # Run each script with timeout
 for script in "${scripts[@]}"; do
   # Honor SKIP_SCRIPTS list
@@ -38,7 +42,7 @@ for script in "${scripts[@]}"; do
     echo "==========================================" | tee -a "$log_file"
 
     # Use timeout to prevent freezing (10 minutes per script)
-    timeout 600 Rscript "$script" >> "$log_file" 2>&1
+    "${limit[@]}" Rscript "$script" >> "$log_file" 2>&1
     exit_code=$?
 
     if [ $exit_code -eq 0 ]; then
@@ -64,3 +68,6 @@ echo "  Successful: $success_count" | tee -a "$log_file"
 echo "  Failed: $failed_count" | tee -a "$log_file"
 echo "  Skipped: $skipped_count" | tee -a "$log_file"
 echo "==========================================" | tee -a "$log_file"
+
+# Report failure to the caller (e.g. Docker or CI) if any script failed
+[ "$failed_count" -eq 0 ]

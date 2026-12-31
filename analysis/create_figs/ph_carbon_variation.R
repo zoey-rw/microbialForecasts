@@ -1,4 +1,5 @@
 source("source.R")
+set.seed(1)  # fixes point jitter and label placement between runs
 pacman::p_load(ggplot2, dplyr, tidyr, cowplot)
 
 # Variation across sampling plots and timepoints, within 3 example NEON sites,
